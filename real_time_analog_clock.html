@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Real-time Analog Clock</title>
+  <style>
+    :root{--bg:#0f1724;--face:#0b1220;--accent:#60a5fa;--tick:#cbd5e1;--hand:#e2e8f0}
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    .wrap{min-height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#071025 0%,#081428 100%)}
+    .card{width:clamp(260px,42vmin,420px);aspect-ratio:1/1;background:radial-gradient(circle at 30% 20%,#112033 0%,var(--face) 40%);border-radius:18px;box-shadow:0 10px 30px rgba(2,6,23,.6);display:grid;place-items:center;padding:16px}
+    canvas{width:100%;height:100%;display:block;border-radius:50%}
+    .meta{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);color:var(--tick);font-size:13px}
+    .controls{position:absolute;top:18px;left:18px;display:flex;gap:8px}
+    .btn{background:transparent;border:1px solid rgba(226,232,240,.08);color:var(--tick);padding:6px 8px;border-radius:8px;font-size:12px;cursor:pointer}
+    .btn.active{border-color:var(--accent);color:var(--accent)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" role="img" aria-label="Analog clock showing current local time">
+      <div class="controls" aria-hidden="true">
+        <button class="btn" id="toggleSeconds">Seconds: ON</button>
+        <button class="btn active" id="toggleSmooth">Smooth: ON</button>
+      </div>
+      <canvas id="clock" width="400" height="400"></canvas>
+      <div class="meta" id="digital">--:--:--</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('clock');
+    const ctx = canvas.getContext('2d');
+    const dpr = Math.max(window.devicePixelRatio || 1, 1);
+    const digital = document.getElementById('digital');
+    const btnSeconds = document.getElementById('toggleSeconds');
+    const btnSmooth = document.getElementById('toggleSmooth');
+
+    let showSeconds = true;
+    let smooth = true;
+
+    btnSeconds.addEventListener('click', () => {
+      showSeconds = !showSeconds;
+      btnSeconds.textContent = `Seconds: ${showSeconds? 'ON':'OFF'}`;
+    });
+    btnSmooth.addEventListener('click', () => {
+      smooth = !smooth;
+      btnSmooth.classList.toggle('active', smooth);
+      btnSmooth.textContent = `Smooth: ${smooth? 'ON':'OFF'}`;
+    });
+
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+    }
+    window.addEventListener('resize', resize, {passive:true});
+    resize();
+
+    function drawClock(now) {
+      const w = canvas.width / dpr;
+      const h = canvas.height / dpr;
+      const cx = w/2, cy = h/2;
+      const radius = Math.min(w,h)/2 * 0.92;
+
+      ctx.clearRect(0,0,w,h);
+
+      // face
+      const grad = ctx.createRadialGradient(cx - radius*0.3, cy - radius*0.3, radius*0.1, cx, cy, radius);
+      grad.addColorStop(0, '#1e293b');
+      grad.addColorStop(1, '#071021');
+      ctx.fillStyle = grad;
+      roundRect(ctx, cx - radius, cy - radius, radius*2, radius*2, radius*0.15);
+      ctx.fill();
+
+      // rim
+      ctx.beginPath();
+      ctx.arc(cx,cy,radius,0,Math.PI*2);
+      ctx.lineWidth = Math.max(2, radius*0.03);
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.stroke();
+
+      // ticks
+      ctx.save();
+      ctx.translate(cx,cy);
+      for (let i=0;i<60;i++){
+        const ang = i * Math.PI/30;
+        const len = (i%5===0) ? radius*0.12 : radius*0.06;
+        ctx.beginPath();
+        ctx.moveTo((radius - len)*Math.cos(ang), (radius - len)*Math.sin(ang));
+        ctx.lineTo(radius*Math.cos(ang), radius*Math.sin(ang));
+        ctx.lineWidth = (i%5===0) ? radius*0.02 : radius*0.008;
+        ctx.strokeStyle = (i%5===0) ? 'rgba(255,255,255,0.85)' : 'rgba(203,213,225,0.28)';
+        ctx.stroke();
+      }
+
+      // numerals
+      ctx.font = `${Math.round(radius*0.14)}px system-ui, -apple-system, Segoe UI`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(226,232,240,0.95)';
+      for (let n=1;n<=12;n++){
+        const ang = (n * Math.PI/6) - Math.PI/2;
+        const tx = Math.cos(ang) * radius * 0.72;
+        const ty = Math.sin(ang) * radius * 0.72;
+        ctx.fillText(String(n), tx, ty);
+      }
+
+      ctx.restore();
+
+      // time calculations
+      const hrs = now.getHours()%12;
+      const mins = now.getMinutes();
+      const secs = now.getSeconds();
+      const ms = now.getMilliseconds();
+
+      // digital time
+      const pad = v => String(v).padStart(2,'0');
+      digital.textContent = `${pad(now.getHours())}:${pad(mins)}:${pad(secs)}`;
+
+      // hand angles
+      const secondFraction = smooth ? (secs + ms/1000)/60 : (Math.round(secs) / 60);
+      const minuteFraction = smooth ? (mins + secondFraction)/60 : (mins/60 + (showSeconds?0:0));
+      const hourFraction = smooth ? (hrs + minuteFraction)/12 : (hrs/12 + minuteFraction/12);
+
+      const secondAng = secondFraction * Math.PI*2 - Math.PI/2;
+      const minuteAng = minuteFraction * Math.PI*2 - Math.PI/2;
+      const hourAng = hourFraction * Math.PI*2 - Math.PI/2;
+
+      // hour hand
+      ctx.beginPath();
+      ctx.lineCap = 'round';
+      ctx.moveTo(cx,cy);
+      const hx = cx + Math.cos(hourAng) * radius * 0.5;
+      const hy = cy + Math.sin(hourAng) * radius * 0.5;
+      ctx.lineWidth = Math.max(6, radius*0.06);
+      ctx.strokeStyle = 'rgba(226,232,240,0.95)';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(hourAng)*radius*0.07, cy - Math.sin(hourAng)*radius*0.07);
+      ctx.lineTo(hx,hy);
+      ctx.stroke();
+
+      // minute hand
+      const mx = cx + Math.cos(minuteAng) * radius * 0.72;
+      const my = cy + Math.sin(minuteAng) * radius * 0.72;
+      ctx.lineWidth = Math.max(4, radius*0.04);
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(minuteAng)*radius*0.06, cy - Math.sin(minuteAng)*radius*0.06);
+      ctx.lineTo(mx,my);
+      ctx.stroke();
+
+      // second hand
+      if (showSeconds) {
+        ctx.lineWidth = Math.max(2, radius*0.012);
+        ctx.beginPath();
+        ctx.strokeStyle = '#60a5fa';
+        const sx = cx + Math.cos(secondAng) * radius * 0.86;
+        const sy = cy + Math.sin(secondAng) * radius * 0.86;
+        ctx.moveTo(cx - Math.cos(secondAng)*radius*0.06, cy - Math.sin(secondAng)*radius*0.06);
+        ctx.lineTo(sx,sy);
+        ctx.stroke();
+
+        // center cap
+        ctx.beginPath();
+        ctx.fillStyle = '#60a5fa';
+        ctx.arc(cx,cy,Math.max(4, radius*0.03),0,Math.PI*2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.fillStyle = 'rgba(226,232,240,0.9)';
+        ctx.arc(cx,cy,Math.max(5, radius*0.035),0,Math.PI*2);
+        ctx.fill();
+      }
+    }
+
+    function roundRect(ctx,x,y,w,h,r){
+      ctx.beginPath();
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+      ctx.closePath();
+    }
+
+    // animation loop
+    function rafLoop() {
+      const now = new Date();
+      drawClock(now);
+      requestAnimationFrame(rafLoop);
+    }
+    requestAnimationFrame(rafLoop);
+
+    // initial resize in case fonts or layout change
+    setTimeout(resize,100);
+  </script>
+</body>
+</html>
